@@ -406,6 +406,7 @@ let suggestions=[],playing=false,loading=false,yt=null,ytReady=false,ytState=-1,
 let wantPlay=false,altTried=new Set(),watchdog=null,audiusHost=null,deferredInstall=null;
 let playSeq=0,ytAttempt={seq:0,id:null,startedAt:0,genericRetries:0,nudges:0,played:false};
 let ytSession=null,ytNavPending=null; /* sessione playlist YouTube attiva + guardia transizione/pubblicità */
+let audioFail={ids:new Set(),skips:0,handledSeq:-1},audioWatchdog=null,stepPending=false;
 const audio=$('#audio');
 const cur=()=>state.queue[state.idx]||null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(state))}catch(e){}}
@@ -707,6 +708,66 @@ function ytPlaylistAction({runLength=0,sameSession=false,forceLoad=false,forceSi
   return 'at';
 }
 /* yt-playlist:end */
+/* queue-flow:start */
+/* Coda musicale: i suggeriti YouTube entrano prima del blocco radio seed,
+   così Next continua la sessione artista invece di cadere in SomaFM. */
+function mergeSuggestionsIntoQueue(queue,idx,suggestions,limit=8){
+  const q=Array.isArray(queue)?queue.slice():[];
+  const cur=q[idx];
+  if(!cur||cur.source!=='youtube'||!Array.isArray(suggestions))return{queue:q,inserted:0,insertAt:-1};
+  /* fine del tratto YouTube contiguo dal brano corrente: inserisci lì,
+     preservando eventuali brani YouTube già in coda davanti a noi */
+  let insertAt=idx+1;
+  while(insertAt<q.length&&q[insertAt]?.source==='youtube'&&q[insertAt]?.videoId)insertAt++;
+  const beforeIds=new Set(q.slice(0,idx+1).map(t=>t.id));
+  const fresh=[];const seen=new Set();
+  for(const t of suggestions){
+    if(!t||t.source!=='youtube'||!t.videoId||beforeIds.has(t.id)||seen.has(t.id))continue;
+    seen.add(t.id);
+    const existingAt=q.findIndex((x,i)=>i>idx&&x.id===t.id);
+    if(existingAt>=0){
+      if(existingAt<insertAt)continue; /* già nel tratto YouTube davanti: resta dov'è */
+      fresh.push(q[existingAt]); /* dopo le radio: verrà spostato prima */
+    }else fresh.push(t);
+    if(fresh.length>=limit)break;
+  }
+  if(!fresh.length)return{queue:q,inserted:0,insertAt};
+  const freshIds=new Set(fresh.map(t=>t.id));
+  const head=q.slice(0,insertAt);
+  const tail=q.slice(insertAt).filter(t=>!freshIds.has(t.id));
+  return{queue:[...head,...fresh,...tail],inserted:fresh.length,insertAt};
+}
+function insertTrackAfterIdx(queue,idx,track){
+  const q=Array.isArray(queue)?queue.slice():[];
+  if(!track||q[idx]?.id===track.id)return q;
+  const existingAt=q.findIndex(t=>t.id===track.id);
+  if(existingAt>=0&&existingAt<=idx)return q;
+  const without=q.filter(t=>t.id!==track.id);
+  const at=Math.min(idx+1,without.length);
+  without.splice(at,0,track);
+  return without;
+}
+/* Prossimo candidato dopo una sorgente audio fallita: prima brani veri
+   (coda non-radio, poi suggeriti), le radio solo se non c'è altro. */
+function nextAudioCandidate(queue,idx,suggestions,failedIds){
+  const q=Array.isArray(queue)?queue:[];
+  const failed=failedIds instanceof Set?failedIds:new Set(failedIds||[]);
+  const ok=t=>t&&!failed.has(t.id)&&t.id!==q[idx]?.id;
+  const after=q.slice(idx+1),before=q.slice(0,idx);
+  const sugg=(Array.isArray(suggestions)?suggestions:[]).filter(ok);
+  const inQueueAfter=new Set(after.map(t=>t.id));
+  const tiers=[
+    after.filter(t=>ok(t)&&t.source!=='radio').map(t=>({track:t,from:'queue'})),
+    sugg.filter(t=>t.source!=='radio'&&!inQueueAfter.has(t.id)).map(t=>({track:t,from:'suggest'})),
+    after.filter(t=>ok(t)&&t.source==='radio').map(t=>({track:t,from:'queue'})),
+    before.filter(t=>ok(t)&&t.source!=='radio').map(t=>({track:t,from:'queue'})),
+    sugg.map(t=>({track:t,from:'suggest'})),
+    before.filter(t=>ok(t)&&t.source==='radio').map(t=>({track:t,from:'queue'}))
+  ];
+  for(const tier of tiers)if(tier.length)return tier[0];
+  return null;
+}
+/* queue-flow:end */
 async function searchYouTube(raw,{max=14}={}){
   const key='search:'+norm(raw);const hit=state.cache[key];
   if(hit&&Date.now()-hit.at<30*60e3&&hit.items?.length)return hit.items;
@@ -752,6 +813,14 @@ async function searchArchive(q){
 
 /* ---------- suggeriti reali ---------- */
 let suggestSeq=0;
+function applySuggestionsToQueue(){
+  if(cur()?.source!=='youtube'||!suggestions.length)return 0;
+  const r=mergeSuggestionsIntoQueue(state.queue,state.idx,suggestions);
+  if(!r.inserted)return 0;
+  state.queue=r.queue;save();
+  renderLists();renderCarousel();
+  return r.inserted;
+}
 async function loadSuggestions(reasonTrack){
   const seq=++suggestSeq;
   const seed=reasonTrack||cur();
@@ -767,6 +836,7 @@ async function loadSuggestions(reasonTrack){
     suggestions=rankTracks(items,artist||seed?.title||'').filter(t=>t.id!==curId).slice(0,8);
     if(!suggestions.length)suggestions=fallbackSuggestions();
     $('#suggestWhy').textContent=why;
+    applySuggestionsToQueue(); /* suggeriti in coda prima delle radio seed */
     renderLists();renderCarousel();
   };
   if(cached&&Date.now()-cached.at<6*3600e3&&cached.items?.length){finish(cached.items);return}
@@ -869,10 +939,12 @@ async function resolveAudioUrl(t){
   }
   throw new Error('sorgente non riproducibile');
 }
-async function playTrack(t,{fromKind='',alternative=false,navDir=0,fromIdx=null,forceLoad=false,forceSingle=false}={}){
+async function playTrack(t,{fromKind='',alternative=false,navDir=0,fromIdx=null,forceLoad=false,forceSingle=false,autoSkip=0}={}){
   if(!t)return;
   const prevIdx=fromIdx==null?state.idx:fromIdx;
   const seq=++playSeq;
+  if(!autoSkip)audioFail={ids:new Set(),skips:0,handledSeq:-1}; /* play manuale: catena salti azzerata */
+  clearTimeout(audioWatchdog);
   ytAttempt={seq,id:t.id,startedAt:Date.now(),genericRetries:0,nudges:0,played:false};
   if(!alternative)altTried=new Set([t.id]);
   const i=addToQueue(t,true);state.idx=i;save();
@@ -921,13 +993,14 @@ async function playTrack(t,{fromKind='',alternative=false,navDir=0,fromIdx=null,
     }else{
       hideYTBackground();ytSession=null;ytNavPending=null;
       if(ytReady&&yt)try{yt.pauseVideo()}catch(e){}
+      armAudioWatchdog(t,seq);
       const url=await resolveAudioUrl(t);
       if(audio.src!==url)audio.src=url;
       audio.volume=state.vol/100;
       await audio.play();
       setPlaying(true);
     }
-  }catch(e){if(seq===playSeq)await handlePlayError(t,e)}
+  }catch(e){if(seq===playSeq)await handlePlayError(t,e,seq)}
   /* suggerimenti in background: mai sul percorso critico del cambio brano */
   if(seq===playSeq)deferIdle(()=>{if(seq===playSeq)loadSuggestions(t)},900);
 }
@@ -957,7 +1030,18 @@ function showYTSlow(t){
   toast(`YouTube sta impiegando troppo ad avviare “${t.title}”.`,
     'Riprova',()=>playTrack(t,{}),9000);
 }
-async function handlePlayError(t,e){
+function armAudioWatchdog(t,seq){
+  clearTimeout(audioWatchdog);
+  /* radio/sorgente che non parte entro 15s = fallita: si salta, non si resta fermi */
+  audioWatchdog=setTimeout(()=>{
+    if(seq===playSeq&&wantPlay&&!playing&&cur()?.id===t.id)
+      handlePlayError(t,new Error('avvio audio troppo lento'),seq);
+  },15000);
+}
+async function handlePlayError(t,e,seq=playSeq){
+  if(seq!==playSeq||audioFail.handledSeq===seq)return; /* errore residuo/doppio evento */
+  audioFail.handledSeq=seq;
+  clearTimeout(audioWatchdog);
   setLoading(false);
   if(t.source==='youtube'){
     /* API irraggiungibile/lentezza: non cambiare versione a vuoto */
@@ -966,6 +1050,26 @@ async function handlePlayError(t,e){
     return;
   }
   setPlaying(false);
+  if(e?.name==='NotAllowedError'){
+    /* autoplay bloccato dal browser: saltare non aiuta, serve un tocco */
+    toast(`Tocca play per avviare “${t.title}”.`,'Riprova',()=>playTrack(t,{}));
+    return;
+  }
+  audioFail.ids.add(t.id);
+  const maxSkips=Math.min(6,state.queue.length+suggestions.length);
+  const cand=audioFail.skips<maxSkips
+    ?nextAudioCandidate(state.queue,state.idx,suggestions,audioFail.ids):null;
+  if(cand){
+    audioFail.skips++;
+    if(cand.from==='suggest')
+      state.queue=insertTrackAfterIdx(state.queue,state.idx,cand.track);
+    save();
+    toast(`“${t.title}” non raggiungibile: passo al prossimo brano.`,null,null,3500);
+    await playTrack(cand.track,{autoSkip:audioFail.skips,fromKind:'auto-skip'});
+    return;
+  }
+  /* nessun candidato valido: stop con riprova manuale (dal drawer o da qui) */
+  wantPlay=false;
   toast(`Sorgente audio non raggiungibile: ${t.title}.`, 'Riprova', ()=>playTrack(t,{}));
 }
 async function tryAlternative(t,why){
@@ -1005,7 +1109,7 @@ function togglePlay(){
     else{wantPlay=true;setLoading(true);yt.playVideo();armWatchdog(c)}
   }else{
     if(playing){wantPlay=false;audio.pause()}
-    else if(audio.src){wantPlay=true;audio.play().catch(e=>handlePlayError(c,e))}
+    else if(audio.src){wantPlay=true;audio.play().catch(e=>handlePlayError(c,e,playSeq))}
     else playTrack(c,{});
   }
 }
@@ -1039,11 +1143,31 @@ function syncYTPlaylist(stateCode){
   deferIdle(()=>{if(seq===playSeq)loadSuggestions(track)},900);
   return true;
 }
-function step(dir){
-  if(!state.queue.length)return;
+async function step(dir){
+  if(!state.queue.length||stepPending)return;
+  /* Fine sessione YouTube: prima i suggeriti stesso artista, non le radio seed.
+     Se i suggeriti non sono ancora arrivati, aspettali (max ~6s) invece di
+     saltare subito in radio. */
+  if(dir===1&&!state.shuffle&&cur()?.source==='youtube'){
+    applySuggestionsToQueue();
+    const next=state.queue[state.idx+1];
+    if(!next||next.source==='radio'){
+      const fresh=suggestions.some(t=>t.source==='youtube'&&!state.queue.some(q=>q.id===t.id));
+      if(!fresh){
+        stepPending=true;setLoading(true);
+        try{await Promise.race([loadSuggestions(cur()),
+          new Promise(r=>setTimeout(r,6000))])}catch(e){}
+        stepPending=false;setLoading(false);
+        applySuggestionsToQueue();
+      }
+    }
+  }
   const fromIdx=state.idx;let n;
   if(state.shuffle&&state.queue.length>1){
-    do{n=Math.floor(Math.random()*state.queue.length)}while(n===state.idx);
+    /* shuffle dentro la musica: radio solo se non c'è altro */
+    const music=state.queue.map((t,i)=>i).filter(i=>i!==state.idx&&state.queue[i].source!=='radio');
+    const pool=music.length?music:state.queue.map((t,i)=>i).filter(i=>i!==state.idx);
+    n=pool[Math.floor(Math.random()*pool.length)];
   }else{
     n=(state.idx+dir+state.queue.length)%state.queue.length;
   }
@@ -1062,8 +1186,7 @@ function onEnded(){
     }
   }
   if(state.repeat){playTrack(cur(),{forceSingle:true});return}
-  if(state.idx<state.queue.length-1||state.shuffle)step(1);
-  else if(suggestions.length)playTrack(suggestions[0],{});
+  if(state.queue.length>1||suggestions.length)step(1);
   else setPlaying(false);
 }
 /* YouTube IFrame API (player ufficiale) */
@@ -1096,7 +1219,8 @@ function ensureYT(){
               if(ytNavPending&&vid&&cur()?.source==='youtube'&&vid!==cur().videoId){
                 setLoading(true); /* probabile pubblicità/transizione: brano non ancora partito */
               }else{
-                ytAttempt.played=true;$('#ytWrap').classList.add('on');
+                ytAttempt.played=true;audioFail={ids:new Set(),skips:0,handledSeq:-1};
+                $('#ytWrap').classList.add('on');
                 try{yt.setPlaybackQuality('small')}catch(err){}
                 setPlaying(true);clearTimeout(watchdog);
               }
@@ -1135,7 +1259,7 @@ function ensureYT(){
   });
   return ytPromise;
 }
-audio.addEventListener('playing',()=>setPlaying(true));
+audio.addEventListener('playing',()=>{clearTimeout(audioWatchdog);audioFail={ids:new Set(),skips:0,handledSeq:-1};setPlaying(true)});
 audio.addEventListener('pause',()=>{if(cur()?.source!=='youtube')setPlaying(false)});
 audio.addEventListener('waiting',()=>setLoading(true));
 audio.addEventListener('ended',onEnded);
@@ -1290,6 +1414,7 @@ async function doSearch(){
     if(items.length&&!playing&&seq===searchSeq){
       suggestions=items.filter(t=>t.id!==cur()?.id).slice(0,8);
       $('#suggestWhy').textContent='Dalla tua ricerca “'+q+'”';
+      applySuggestionsToQueue();
       deferIdle(()=>{renderLists();renderCarousel()},400);
     }
     return items;
