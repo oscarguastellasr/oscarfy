@@ -19,7 +19,9 @@
 body{margin:0;overflow:hidden;background:#070b14;color:var(--ink);
   font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
   -webkit-font-smoothing:antialiased}
-button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent;
+  transition:transform .22s cubic-bezier(.22,1,.36,1),background-color .22s ease,color .22s ease,box-shadow .22s ease,opacity .22s ease}
+button:active{transform:scale(.965)}
 button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.25);border-radius:99px}
 ::-webkit-scrollbar-track{background:transparent}
@@ -59,13 +61,15 @@ body.playing #halo{animation:haloPulse 2.4s ease-in-out infinite}
 
 /* ---------- layout ---------- */
 #app{position:relative;z-index:10;height:100dvh;display:grid;
-  grid-template-columns:var(--aside-w) 1fr;grid-template-rows:1fr var(--pill-h);
-  grid-template-areas:"aside main" "pill pill";gap:0}
+  grid-template-columns:1fr;grid-template-rows:1fr var(--pill-h);
+  grid-template-areas:"main" "pill";gap:0}
 main{grid-area:main;position:relative;display:flex;flex-direction:column;min-width:0;padding:18px 28px 8px}
 #topbar{position:absolute;top:16px;right:22px;z-index:30;display:flex;gap:10px;align-items:center}
+#leftbar{position:absolute;top:16px;left:22px;z-index:30;display:flex;gap:10px;align-items:center}
+.chip.active{background:color-mix(in srgb,var(--accent) 32%,rgba(8,12,24,.72));border-color:color-mix(in srgb,var(--accent) 65%,transparent)}
 .chip{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;
   background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);font-weight:650;font-size:14px}
-.chip:hover{background:var(--panel2)} .chip svg{width:17px;height:17px;flex:none}
+.chip:hover{background:var(--panel2);transform:translateY(-1px)} .chip:active{transform:translateY(0) scale(.965)} .chip svg{width:17px;height:17px;flex:none}
 .iconbtn{width:44px;height:44px;padding:0;justify-content:center;border-radius:50%}
 .iconbtn svg{width:19px;height:19px}
 
@@ -82,8 +86,12 @@ main{grid-area:main;position:relative;display:flex;flex-direction:column;min-wid
 #carousel{display:flex;align-items:center;justify-content:center;gap:clamp(10px,1.6vw,26px);max-width:100%}
 .card{position:relative;flex:none;width:clamp(118px,15.5vw,218px);aspect-ratio:1;border-radius:18px;overflow:hidden;
   background:#101a30;border:1px solid rgba(255,255,255,.22);box-shadow:0 24px 60px rgba(0,0,0,.55);
-  transform:rotateY(var(--ry,0deg)) scale(var(--sc,1));transition:transform .45s ease,box-shadow .45s;text-align:left;padding:0}
-.card:hover{transform:rotateY(0deg) scale(calc(var(--sc,1) + .04))}
+  transform:rotateY(var(--ry,0deg)) scale(var(--sc,1));transition:transform .65s cubic-bezier(.22,1,.36,1),box-shadow .45s ease,opacity .45s ease;
+  text-align:left;padding:0;will-change:transform;animation:cardIn .65s cubic-bezier(.22,1,.36,1) both}
+@keyframes cardIn{from{opacity:0;transform:rotateY(var(--ry,0deg)) scale(calc(var(--sc,1)*.94)) translateY(14px)}
+  to{opacity:1;transform:rotateY(var(--ry,0deg)) scale(var(--sc,1)) translateY(0)}}
+.card:hover{transform:rotateY(0deg) scale(calc(var(--sc,1) + .035)) translateY(-4px)}
+.card:active{transform:rotateY(0deg) scale(calc(var(--sc,1) + .01))}
 .card.center{width:clamp(168px,21vw,292px);box-shadow:0 30px 80px rgba(0,0,0,.65),
   0 0 0 2px color-mix(in srgb,var(--accent) 70%,transparent),0 0 44px color-mix(in srgb,var(--accent) 35%,transparent)}
 .card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -97,20 +105,31 @@ main{grid-area:main;position:relative;display:flex;flex-direction:column;min-wid
 .eq i:nth-child(2){animation-delay:.25s}.eq i:nth-child(3){animation-delay:.5s}
 @keyframes eq{0%,100%{height:6px}50%{height:16px}}
 
-/* ---------- left column ---------- */
-aside{grid-area:aside;position:relative;z-index:20;display:flex;flex-direction:column;gap:14px;
-  padding:22px 6px 14px 22px;min-height:0}
-aside h2{margin:0;font-size:19px;font-weight:800;letter-spacing:.01em;text-shadow:0 2px 14px rgba(0,0,0,.6)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
-  backdrop-filter:blur(16px);padding:14px;display:flex;flex-direction:column;min-height:0}
+/* ---------- drawer suggeriti / coda (solo su richiesta) ---------- */
+aside{position:fixed;z-index:46;left:18px;top:74px;bottom:calc(var(--pill-h) + 18px);
+  width:min(364px,calc(100vw - 36px));display:flex;flex-direction:column;gap:12px;min-height:0;
+  padding:16px;border-radius:26px;background:rgba(7,11,22,.72);border:1px solid var(--line);
+  backdrop-filter:blur(24px) saturate(1.2);box-shadow:0 30px 90px rgba(0,0,0,.62);
+  opacity:0;visibility:hidden;pointer-events:none;transform:translateX(-18px) scale(.985);transform-origin:left center;
+  transition:opacity .38s cubic-bezier(.22,1,.36,1),transform .48s cubic-bezier(.22,1,.36,1),visibility 0s linear .48s;
+  will-change:transform,opacity}
+aside.open{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(0) scale(1);
+  transition:opacity .32s ease,transform .52s cubic-bezier(.22,1,.36,1),visibility 0s}
+#drawerHead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 2px 0}
+aside h2{margin:0;font-size:19px;font-weight:800;letter-spacing:.01em}
+#drawerClose{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.08);font-size:20px;line-height:1}
+#drawerClose:hover{background:rgba(255,255,255,.16);transform:rotate(90deg)}
+.panel{background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.11);border-radius:var(--radius);
+  padding:14px;display:flex;flex-direction:column;min-height:0;scroll-margin-top:8px}
 .panel h3{margin:0 0 2px;font-size:15px;font-weight:800}
 .panel .why{margin:0 0 10px;font-size:12.5px;color:var(--muted)}
 #suggestPanel{flex:1 1 auto}
 #queuePanel{flex:0 1 34%}
 .list{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:6px;padding-right:2px}
 .row{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:7px 8px;border-radius:14px;
-  transition:background .2s}
-.row:hover{background:rgba(255,255,255,.09)}
+  transition:background-color .24s ease,transform .3s cubic-bezier(.22,1,.36,1),opacity .3s ease;animation:rowIn .45s cubic-bezier(.22,1,.36,1) both}
+@keyframes rowIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+.row:hover{background:rgba(255,255,255,.09);transform:translateX(2px)} .row:active{transform:scale(.99)}
 .row.active{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 34%,transparent),rgba(255,80,90,.28))}
 .row img{width:46px;height:46px;border-radius:10px;object-fit:cover;flex:none;background:#16223e}
 .row .meta{min-width:0;flex:1}
@@ -159,9 +178,12 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radiu
 
 /* ---------- search / modal / toast ---------- */
 #searchPanel{position:fixed;z-index:50;top:74px;right:22px;width:min(520px,calc(100vw - 32px));
-  max-height:calc(100dvh - 190px);display:none;flex-direction:column;background:var(--panel2);
-  border:1px solid var(--line);border-radius:24px;backdrop-filter:blur(22px);box-shadow:0 30px 80px rgba(0,0,0,.65);overflow:hidden}
-#searchPanel.open{display:flex}
+  max-height:calc(100dvh - 190px);display:flex;flex-direction:column;background:var(--panel2);
+  border:1px solid var(--line);border-radius:24px;backdrop-filter:blur(22px);box-shadow:0 30px 80px rgba(0,0,0,.65);overflow:hidden;
+  opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px) scale(.985);transform-origin:top right;
+  transition:opacity .32s ease,transform .48s cubic-bezier(.22,1,.36,1),visibility 0s linear .48s;will-change:transform,opacity}
+#searchPanel.open{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0) scale(1);
+  transition:opacity .28s ease,transform .52s cubic-bezier(.22,1,.36,1),visibility 0s}
 #searchHead{display:flex;gap:10px;padding:14px;border-bottom:1px solid var(--line)}
 #searchInput{flex:1;background:rgba(255,255,255,.09);border:1px solid var(--line);border-radius:999px;
   padding:12px 18px;color:#fff;font-size:15px;outline:none;min-width:0}
@@ -172,12 +194,15 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radiu
 #results h4{margin:12px 4px 4px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 #toast{position:fixed;z-index:80;left:50%;bottom:calc(var(--pill-h) + 18px);transform:translate(-50%,16px);
   max-width:min(620px,calc(100vw - 32px));background:rgba(8,12,24,.92);border:1px solid var(--line);
-  border-radius:16px;padding:13px 18px;font-size:14px;line-height:1.45;opacity:0;pointer-events:none;transition:.3s;
+  border-radius:16px;padding:13px 18px;font-size:14px;line-height:1.45;opacity:0;pointer-events:none;transition:opacity .36s ease,transform .5s cubic-bezier(.22,1,.36,1);
   box-shadow:0 20px 50px rgba(0,0,0,.6);text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 #toast button{color:var(--accent);font-weight:800;margin-left:10px}
-#help{position:fixed;inset:0;z-index:70;display:none;place-items:center;background:rgba(3,6,12,.66);backdrop-filter:blur(6px)}
-#help.open{display:grid}
+#help{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(3,6,12,.66);backdrop-filter:blur(6px);
+  opacity:0;visibility:hidden;pointer-events:none;transition:opacity .34s ease,visibility 0s linear .34s}
+#help.open{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .3s ease,visibility 0s}
+#helpCard{transform:translateY(14px) scale(.985);transition:transform .5s cubic-bezier(.22,1,.36,1)}
+#help.open #helpCard{transform:translateY(0) scale(1)}
 #helpCard{width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 48px);overflow-y:auto;background:var(--panel2);
   border:1px solid var(--line);border-radius:24px;padding:26px 28px;line-height:1.6;font-size:14.5px}
 #helpCard h2{margin:0 0 6px;font-size:22px} #helpCard h3{margin:18px 0 4px;font-size:15px}
@@ -188,25 +213,25 @@ kbd{background:rgba(255,255,255,.14);border-radius:6px;padding:1px 7px;font-fami
 /* ---------- mobile ---------- */
 @media (max-width:860px){
   :root{--pill-h:150px}
-  #app{grid-template-columns:1fr;grid-template-rows:1fr auto var(--pill-h);
-    grid-template-areas:"main" "aside" "pill"}
-  main{padding:64px 12px 0}
+  main{padding:112px 12px 0}
   #clock{font-size:clamp(64px,13vh,104px)} #clockBox{padding-top:0}
   #carouselZone{padding-top:16px}
   .card{width:26vw}.card.center{width:44vw}
   .card:nth-child(1),.card:nth-child(5){display:none}
-  aside{padding:8px 12px 4px;gap:8px}
-  aside h2{display:none}
-  #queuePanel{display:none}
-  #suggestPanel{padding:10px 12px}
-  #suggestList{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding-bottom:4px}
-  #suggestList .row{flex:0 0 218px;background:rgba(255,255,255,.06)}
-  #topbar{top:12px;right:12px}.chip{padding:9px 13px;font-size:13px}
+  aside{left:10px;right:10px;top:66px;bottom:calc(var(--pill-h) + 10px);width:auto;padding:12px}
+  #topbar{top:12px;right:10px;gap:7px}
+  #leftbar{top:58px;left:10px;gap:7px}
+  .chip{padding:9px 12px;font-size:13px}.hideSm{display:none}
   #pill{flex-wrap:wrap;border-radius:26px;gap:8px 10px;padding:10px 14px}
   #pillMeta{width:auto;flex:1}
   #progBox{order:5;flex-basis:100%}
   #vol{display:none}
-  #searchPanel{top:64px;right:12px;max-height:calc(100dvh - 250px)}
+  #searchPanel{top:64px;right:10px;max-height:calc(100dvh - 230px)}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important}
+  body.playing #halo{animation:none}
 }
 </style>
 </head>
@@ -224,8 +249,9 @@ kbd{background:rgba(255,255,255,.14);border-radius:6px;padding:1px 7px;font-fami
 <div id="halo" aria-hidden="true"></div>
 
 <div id="app">
-  <aside>
-    <h2>Continua ad ascoltare</h2>
+  <aside id="drawer" aria-label="Suggeriti e coda" aria-hidden="true">
+    <div id="drawerHead"><h2 id="drawerTitle">Suggeriti</h2>
+      <button id="drawerClose" aria-label="Chiudi pannello">×</button></div>
     <section class="panel" id="suggestPanel" aria-label="Brani suggeriti">
       <h3>Suggeriti per te</h3>
       <p class="why" id="suggestWhy">In base a quello che ascolti</p>
@@ -239,6 +265,16 @@ kbd{background:rgba(255,255,255,.14);border-radius:6px;padding:1px 7px;font-fami
   </aside>
 
   <main>
+    <div id="leftbar">
+      <button class="chip" id="suggestToggle" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+        Suggeriti
+      </button>
+      <button class="chip" id="queueToggle" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h13M4 12h13M4 18h9"/><path d="m18 15 5 3-5 3z" fill="currentColor" stroke="none"/></svg>
+        Coda
+      </button>
+    </div>
     <div id="topbar">
       <button class="chip" id="uploadBtn" title="Aggiungi i tuoi file audio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
@@ -267,7 +303,7 @@ kbd{background:rgba(255,255,255,.14);border-radius:6px;padding:1px 7px;font-fami
       <img id="pillThumb" alt="">
       <div id="pillMeta">
         <div id="pillTitle">oscarfy</div>
-        <div id="pillArtist">Cerca un brano o tocca un suggerito</div>
+        <div id="pillArtist">Cerca un brano o apri Suggeriti</div>
         <div id="pillBadge"></div>
       </div>
       <button class="ctl" id="favBtn" title="Preferito" aria-label="Preferito">
@@ -355,12 +391,13 @@ const SEED=[
    url:'https://ice1.somafm.com/dronezone-128-mp3',thumb:'',reason:'Radio'}
 ];
 
-let state={queue:[],idx:0,favs:[],history:[],cache:{},vol:85,shuffle:false,repeat:false};
+let state={queue:[],idx:0,favs:[],history:[],cache:{},vol:85,shuffle:false,repeat:false,badYt:[]};
 try{const raw=localStorage.getItem(LS);if(raw)state={...state,...JSON.parse(raw)}}catch(e){}
 if(!Array.isArray(state.queue)||!state.queue.length){state.queue=SEED.slice();state.idx=1}
 state.idx=Math.min(Math.max(0,state.idx|0),state.queue.length-1);
 let suggestions=[],playing=false,loading=false,yt=null,ytReady=false,ytState=-1;
 let wantPlay=false,altTried=new Set(),watchdog=null,audiusHost=null,deferredInstall=null;
+let playSeq=0,ytAttempt={seq:0,id:null,startedAt:0,genericRetries:0,nudges:0,played:false};
 const audio=$('#audio');
 const cur=()=>state.queue[state.idx]||null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(state))}catch(e){}}
@@ -477,22 +514,33 @@ function bindRows(container,tracks,kind){
     el.addEventListener('keydown',e=>{if(e.key==='Enter')playTrack(t,{fromKind:kind})});
   });
 }
-function renderLists(){
+let listsSig='',carouselSig='';
+function renderLists(force=false){
+  const sig=JSON.stringify([suggestions.map(t=>t.id),state.queue.map(t=>t.id),cur()?.id,state.favs,
+    $('#suggestWhy').textContent,$('#queueWhy').textContent]);
+  if(!force&&sig===listsSig)return;listsSig=sig;
   const sl=$('#suggestList');
   if(suggestions.length){sl.innerHTML=suggestions.map((t,i)=>rowHTML(t,i,'suggest')).join('');bindRows(sl,suggestions,'suggest')}
   const ql=$('#queueList');
   ql.innerHTML=state.queue.map((t,i)=>rowHTML(t,i,'queue')).join('')||'<div class="empty">Coda vuota.</div>';
   bindRows(ql,state.queue,'queue');
   $('#queueWhy').textContent=state.queue.length+' brani · tocca per riprodurre';
-  const active=ql.querySelector('.row.active');if(active)active.scrollIntoView({block:'nearest'});
+  const active=ql.querySelector('.row.active');
+  if(active&&$('#drawer').classList.contains('open'))active.scrollIntoView({block:'nearest',behavior:'smooth'});
 }
-function renderCarousel(){
+function renderCarousel(force=false){
   const c=cur();if(!c)return;
   const others=[];const seen=new Set([c.id]);
   const push=t=>{if(t&&!seen.has(t.id)){seen.add(t.id);others.push(t)}};
   suggestions.forEach(push);state.queue.forEach(push);
   /* brano corrente sempre al centro del carosello */
   const five=[others[2],others[0],c,others[1],others[3]].filter(Boolean);
+  const sig=five.map(t=>t.id).join('|')+'#'+c.id;
+  if(!force&&sig===carouselSig){
+    $$('#carousel .card').forEach(el=>el.classList.toggle('playingNow',el.classList.contains('center')&&playing));
+    return;
+  }
+  carouselSig=sig;
   const conf=[[-38,.78],[-22,.9],[0,1],[22,.9],[38,.78]];
   const start=five.length===5?0:Math.max(0,2-Math.floor(five.length/2));
   $('#carousel').innerHTML=five.map((t,i)=>{
@@ -583,24 +631,41 @@ function queryVariants(raw){
   out.push(q+' official audio',q+' official video');
   return[...new Set(out)];
 }
+/* yt-rank:start */
 const BAD=/unboxing|review|recensione|episode|cartoon|hindi tv|full episode|reaction|tutorial|how to|spot fake|karaoke|sped up|nightcore/i;
-function rankTracks(tracks,query){
-  const qt=norm(query).split(' ').filter(w=>w.length>2);
+const knownBadYt=new Set(Array.isArray(state.badYt)?state.badYt:[]);
+function rankTracks(tracks,query,refDuration=0){
+  const qn=norm(query),qt=qn.split(' ').filter(w=>w.length>2);
   const seen=new Set();const scored=[];
   for(const t of tracks){
-    if(seen.has(t.id))continue;seen.add(t.id);
+    if(seen.has(t.id)||knownBadYt.has(t.id))continue;seen.add(t.id);
     const title=norm(t.title),artist=norm(t.artist);let s=0;
     for(const w of qt){if(title.includes(w))s+=3;if(artist.includes(w))s+=4}
-    if(/official/.test(title))s+=3;
-    if(artist==='shiva')s+=6;
+    /* versioni di solito incorporabili senza perdere il brano giusto */
+    if(/\btopic\b/.test(artist))s+=9;
+    if(/official audio|audio ufficiale/.test(title))s+=8;
+    else if(/\baudio\b/.test(title)&&!/video/.test(title))s+=4;
+    if(/official video|video ufficiale/.test(title))s+=2;
+    else if(/\bofficial\b/.test(title))s+=3;
+    if(/vevo/.test(artist))s+=4;
+    if(artist==='shiva'||artist==='shiva topic')s+=6;
     if(/lyrics|testo/.test(title))s-=2;
+    if(!/live|concerto|remix|cover|acoustic|acustic/.test(qn)&&
+       /\blive\b|concert|concerto|remix|cover|acoustic|acustic|slowed|reverb/.test(title))s-=7;
     if(BAD.test(t.title))s-=12;
     if(t.duration&&t.duration<45)s-=6;
     if(t.duration>900)s-=5;
+    if(refDuration&&t.duration){
+      const diff=Math.abs(t.duration-refDuration);
+      if(diff<=4)s+=7;else if(diff<=12)s+=4;else if(diff>Math.max(35,refDuration*.3))s-=9;
+    }
     scored.push([s,t]);
   }
   return scored.sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
 }
+const YT_DEFINITIVE_ERRORS=new Set([100,101,150]);
+function ytErrorAction(code){return code===153?'context':YT_DEFINITIVE_ERRORS.has(+code)?'alternative':'retry-same'}
+/* yt-rank:end */
 async function searchYouTube(raw,{max=14}={}){
   const key='search:'+norm(raw);const hit=state.cache[key];
   if(hit&&Date.now()-hit.at<30*60e3&&hit.items?.length)return hit.items;
@@ -751,6 +816,8 @@ async function resolveAudioUrl(t){
 }
 async function playTrack(t,{fromKind='',alternative=false}={}){
   if(!t)return;
+  const seq=++playSeq;
+  ytAttempt={seq,id:t.id,startedAt:Date.now(),genericRetries:0,nudges:0,played:false};
   if(!alternative)altTried=new Set([t.id]);
   const i=addToQueue(t,true);state.idx=i;save();
   wantPlay=true;setLoading(true);setPlaying(false);
@@ -762,6 +829,7 @@ async function playTrack(t,{fromKind='',alternative=false}={}){
       hideYTBackground(); /* video visibile solo quando suona davvero: niente errore YouTube dietro UI */
       if(!YT_CONTEXT.embeddable){showYTContextGuide(t);loadSuggestions(t);return}
       await ensureYT();
+      if(seq!==playSeq)return;
       yt.loadVideoById(t.videoId);yt.playVideo();
       armWatchdog(t);
     }else{
@@ -773,24 +841,40 @@ async function playTrack(t,{fromKind='',alternative=false}={}){
       await audio.play();
       setPlaying(true);
     }
-  }catch(e){await handlePlayError(t,e)}
+  }catch(e){if(seq===playSeq)await handlePlayError(t,e)}
   loadSuggestions(t);
 }
 function armWatchdog(t){
   clearTimeout(watchdog);
-  watchdog=setTimeout(async()=>{
-    if(!wantPlay||cur()?.id!==t.id)return;
-    if(ytState===1||ytState===3)return; /* playing o buffering */
-    try{yt.playVideo()}catch(e){}
-    setTimeout(async()=>{
-      if(!wantPlay||cur()?.id!==t.id||ytState===1||ytState===3)return;
-      await tryAlternative(t,'avvio troppo lento');
-    },3500);
-  },7000);
+  const seq=ytAttempt.seq;
+  const check=()=>{
+    if(seq!==playSeq||!wantPlay||cur()?.id!==t.id||ytAttempt.played)return;
+    let pos=0;try{pos=yt?.getCurrentTime?.()||0}catch(e){}
+    if(ytState===1||pos>0.25){ytAttempt.played=true;setLoading(false);return}
+    const elapsed=Date.now()-ytAttempt.startedAt;
+    /* buffering/lentezza non è una versione non riproducibile: aspetta e sollecita lo stesso video */
+    if(ytState===3&&elapsed<60000){watchdog=setTimeout(check,4000);return}
+    if(elapsed<30000){
+      if(elapsed>7000&&ytAttempt.nudges<3){ytAttempt.nudges++;try{yt.playVideo()}catch(e){}}
+      watchdog=setTimeout(check,4000);return;
+    }
+    showYTSlow(t);
+  };
+  watchdog=setTimeout(check,8000);
+}
+function showYTSlow(t){
+  setLoading(false);
+  toast(`YouTube sta impiegando troppo ad avviare “${t.title}”.`,
+    'Riprova',()=>playTrack(t,{}),9000);
 }
 async function handlePlayError(t,e){
   setLoading(false);
-  if(t.source==='youtube'){await tryAlternative(t,e?.message||'errore player');return}
+  if(t.source==='youtube'){
+    /* API irraggiungibile/lentezza: non cambiare versione a vuoto */
+    setPlaying(false);
+    toast('Player YouTube non raggiungibile in questo momento.','Riprova',()=>playTrack(t,{}),9000);
+    return;
+  }
   setPlaying(false);
   toast(`Sorgente audio non raggiungibile: ${t.title}.`, 'Riprova', ()=>playTrack(t,{}));
 }
@@ -798,15 +882,17 @@ async function tryAlternative(t,why){
   if(!YT_CONTEXT.embeddable||/configurazione|errore YouTube 153|context/i.test(String(why||''))){
     showYTContextGuide(t);return;
   }
-  if(altTried.size>=4){showYTFailure(t);return}
-  setLoading(true);
+  knownBadYt.add(t.id);state.badYt=[...knownBadYt].slice(-200);save();
+  if(altTried.size>=3){showYTFailure(t);return}
+  setLoading(true); /* niente toast invasivo: spinner discreto nel pill */
   try{
-    const q=(t.artist&&t.artist!=='YouTube'?t.artist+' ':'')+
-      t.title.replace(/\(official.*?\)/gi,'').replace(/official (video|audio)/gi,'').trim();
-    const alts=rankTracks(await searchYouTube(q,{max:10}),q).filter(x=>!altTried.has(x.id));
+    const cleanTitle=t.title.replace(/\(official.*?\)/gi,'').replace(/official (video|audio)/gi,'').trim();
+    const q=(t.artist&&t.artist!=='YouTube'?t.artist.replace(/\s*-\s*Topic$/i,'')+' ':'')+cleanTitle;
+    const alts=rankTracks(await searchYouTube(q,{max:12}),q,t.duration)
+      .filter(x=>!altTried.has(x.id))
+      .filter(x=>!t.duration||!x.duration||Math.abs(x.duration-t.duration)<=Math.max(35,t.duration*.3));
     if(alts.length){
       altTried.add(alts[0].id);
-      toast('Versione non riproducibile: provo un’altra versione dello stesso brano.');
       await playTrack(alts[0],{alternative:true});
       return;
     }
@@ -872,16 +958,26 @@ function ensureYT(){
           onReady:()=>{ytReady=true;clearTimeout(to);yt.setVolume(state.vol);resolve()},
           onStateChange:e=>{
             ytState=e.data;
-            if(e.data===1){$('#ytWrap').classList.add('on');setPlaying(true);clearTimeout(watchdog)}
-            else if(e.data===2){setPlaying(false)}
+            if(e.data===1){ytAttempt.played=true;$('#ytWrap').classList.add('on');setPlaying(true);clearTimeout(watchdog)}
+            else if(e.data===2){if(!wantPlay||ytAttempt.played)setPlaying(false)}
             else if(e.data===3){setLoading(true)}
             else if(e.data===0){onEnded()}
           },
           onError:e=>{
-            const c=cur();hideYTBackground();
-            if(!c||c.source!=='youtube'||!wantPlay)return;
-            if(e.data===153)showYTContextGuide(c); /* configurazione/referrer: alternative inutili */
-            else tryAlternative(c,'errore YouTube '+e.data);
+            const c=cur();
+            if(!c||c.source!=='youtube'||!wantPlay||ytAttempt.id!==c.id)return;
+            let loadedId=null;try{loadedId=yt?.getVideoData?.()?.video_id}catch(err){}
+            if(loadedId&&loadedId!==c.videoId)return; /* errore residuo del brano precedente */
+            const action=ytErrorAction(e.data);
+            if(action==='context'){hideYTBackground();showYTContextGuide(c)}
+            else if(action==='alternative'){hideYTBackground();tryAlternative(c,'errore YouTube '+e.data)}
+            else if(!ytAttempt.played&&ytAttempt.genericRetries<2){
+              /* errore generico/HTML5: ricarica lo stesso video, senza toast e senza cambiare versione */
+              ytAttempt.genericRetries++;setLoading(true);
+              const seq=ytAttempt.seq;
+              setTimeout(()=>{if(seq===playSeq&&wantPlay&&cur()?.id===c.id){
+                try{yt.loadVideoById(c.videoId);yt.playVideo();armWatchdog(c)}catch(err){}}},1800);
+            }
           }
         }});
     };
@@ -978,13 +1074,46 @@ document.addEventListener('fullscreenchange',()=>{
   $('#fsBtn').title=document.fullscreenElement?'Esci da schermo intero (Esc)':'Schermo intero totale';
 });
 
-/* ---------- ricerca UI ---------- */
+/* ---------- drawer + ricerca UI ---------- */
+const drawer=$('#drawer');
+function setDrawer(open,section='suggest'){
+  drawer.classList.toggle('open',open);
+  drawer.setAttribute('aria-hidden',String(!open));
+  $('#suggestToggle').classList.toggle('active',open&&section==='suggest');
+  $('#queueToggle').classList.toggle('active',open&&section==='queue');
+  $('#suggestToggle').setAttribute('aria-expanded',String(open&&section==='suggest'));
+  $('#queueToggle').setAttribute('aria-expanded',String(open&&section==='queue'));
+  if(open){
+    $('#drawerTitle').textContent=section==='queue'?'Coda':'Suggeriti';
+    renderLists(true);
+    const target=section==='queue'?$('#queuePanel'):$('#suggestPanel');
+    requestAnimationFrame(()=>target.scrollIntoView({block:'start',behavior:'smooth'}));
+  }
+}
+let drawerSection='suggest';
+function toggleDrawer(section){
+  const open=!drawer.classList.contains('open')||drawerSection!==section;
+  drawerSection=section;setDrawer(open,section);
+}
+$('#suggestToggle').onclick=()=>toggleDrawer('suggest');
+$('#queueToggle').onclick=()=>toggleDrawer('queue');
+$('#drawerClose').onclick=()=>setDrawer(false,drawerSection);
 const panel=$('#searchPanel'),input=$('#searchInput');
-$('#searchToggle').onclick=()=>{panel.classList.toggle('open');if(panel.classList.contains('open'))input.focus()};
+$('#searchToggle').onclick=()=>{
+  panel.classList.toggle('open');setDrawer(false,drawerSection);
+  if(panel.classList.contains('open')){input.focus();if(YT_CONTEXT.embeddable)ensureYT().catch(()=>{})}
+};
 document.addEventListener('click',e=>{
   if(panel.classList.contains('open')&&!panel.contains(e.target)&&!$('#searchToggle').contains(e.target))
     panel.classList.remove('open');
+  if(drawer.classList.contains('open')&&!drawer.contains(e.target)&&
+     !$('#suggestToggle').contains(e.target)&&!$('#queueToggle').contains(e.target))
+    setDrawer(false,drawerSection);
 });
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){setDrawer(false,drawerSection);panel.classList.remove('open');$('#help').classList.remove('open')}
+});
+document.addEventListener('pointerdown',()=>{if(YT_CONTEXT.embeddable)ensureYT().catch(()=>{})},{once:true});
 let searchSeq=0;
 async function doSearch(){
   const q=input.value.trim();if(!q)return;
