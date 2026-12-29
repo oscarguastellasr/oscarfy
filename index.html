@@ -405,6 +405,7 @@ state.idx=Math.min(Math.max(0,state.idx|0),state.queue.length-1);
 let suggestions=[],playing=false,loading=false,yt=null,ytReady=false,ytState=-1,loadHint='';
 let wantPlay=false,altTried=new Set(),watchdog=null,audiusHost=null,deferredInstall=null;
 let playSeq=0,ytAttempt={seq:0,id:null,startedAt:0,genericRetries:0,nudges:0,played:false};
+let ytSession=null,ytNavPending=null; /* sessione playlist YouTube attiva + guardia transizione/pubblicità */
 const audio=$('#audio');
 const cur=()=>state.queue[state.idx]||null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(state))}catch(e){}}
@@ -678,6 +679,34 @@ function rankTracks(tracks,query,refDuration=0){
 const YT_DEFINITIVE_ERRORS=new Set([100,101,150]);
 function ytErrorAction(code){return code===153?'context':YT_DEFINITIVE_ERRORS.has(+code)?'alternative':'retry-same'}
 /* yt-rank:end */
+/* yt-playlist:start */
+/* Sessione playlist: tratto contiguo di brani YouTube in coda attorno all'indice corrente.
+   Così YouTube gestisce la sequenza come playlist continua (può ridurre frequenza
+   pre-roll e latenza cambio; non garantisce zero pubblicità), senza saltare
+   radio/file/sorgenti miste presenti in coda. */
+function ytRunIndices(queue,idx){
+  const t=queue?.[idx];
+  if(!t||t.source!=='youtube'||!t.videoId)return [];
+  let a=idx,b=idx;
+  while(a>0&&queue[a-1]?.source==='youtube'&&queue[a-1]?.videoId)a--;
+  while(b<queue.length-1&&queue[b+1]?.source==='youtube'&&queue[b+1]?.videoId)b++;
+  const out=[];for(let i=a;i<=b;i++)out.push(i);return out;
+}
+function ytSessionFor(queue,idx){
+  const indices=ytRunIndices(queue,idx);
+  if(!indices.length)return null;
+  const videoIds=indices.map(i=>queue[i].videoId);
+  return {indices,videoIds,key:indices.join(',')+':'+videoIds.join(',')};
+}
+function ytPlaylistAction({runLength=0,sameSession=false,forceLoad=false,forceSingle=false,
+    alternative=false,navDir=0,fromPos=-1,targetPos=-1,actualPos=-1}={}){
+  if(alternative||forceSingle||runLength<2||targetPos<0)return 'load-single';
+  if(forceLoad||!sameSession)return 'load-playlist';
+  if(navDir===1&&actualPos===fromPos&&targetPos===fromPos+1)return 'next';
+  if(navDir===-1&&actualPos===fromPos&&targetPos===fromPos-1)return 'previous';
+  return 'at';
+}
+/* yt-playlist:end */
 async function searchYouTube(raw,{max=14}={}){
   const key='search:'+norm(raw);const hit=state.cache[key];
   if(hit&&Date.now()-hit.at<30*60e3&&hit.items?.length)return hit.items;
@@ -840,8 +869,9 @@ async function resolveAudioUrl(t){
   }
   throw new Error('sorgente non riproducibile');
 }
-async function playTrack(t,{fromKind='',alternative=false}={}){
+async function playTrack(t,{fromKind='',alternative=false,navDir=0,fromIdx=null,forceLoad=false,forceSingle=false}={}){
   if(!t)return;
+  const prevIdx=fromIdx==null?state.idx:fromIdx;
   const seq=++playSeq;
   ytAttempt={seq,id:t.id,startedAt:Date.now(),genericRetries:0,nudges:0,played:false};
   if(!alternative)altTried=new Set([t.id]);
@@ -862,10 +892,34 @@ async function playTrack(t,{fromKind='',alternative=false}={}){
       if(!YT_CONTEXT.embeddable){showYTContextGuide(t);loadSuggestions(t);return}
       await ensureYT();
       if(seq!==playSeq)return;
-      yt.loadVideoById({videoId:t.videoId,suggestedQuality:'small'});yt.playVideo();
+      const run=ytSessionFor(state.queue,i);
+      const targetPos=run?run.indices.indexOf(i):-1;
+      const fromPos=run?run.indices.indexOf(prevIdx):-1;
+      let actualPos=-1;try{actualPos=yt.getPlaylistIndex()}catch(e){}
+      const action=ytPlaylistAction({runLength:run?.indices.length||0,
+        sameSession:!!(ytSession&&run&&ytSession.key===run.key),
+        forceLoad:forceLoad||fromKind==='suggest'||/^g\d+$/.test(fromKind),
+        forceSingle,alternative,navDir,fromPos,targetPos,actualPos});
+      ytNavPending={seq,targetIdx:i,until:Date.now()+20000};
+      if(action==='load-single'){
+        ytSession=null;
+        yt.loadVideoById({videoId:t.videoId,suggestedQuality:'small'});yt.playVideo();
+      }else if(action==='load-playlist'){
+        ytSession=run;
+        yt.loadPlaylist(run.videoIds,targetPos,0,'small');
+        try{yt.setLoop(false)}catch(e){}
+        try{yt.setShuffle(false)}catch(e){}
+        yt.playVideo();
+      }else{
+        /* stessa sessione: navigazione nativa, niente ricaricamento video singolo */
+        if(action==='next')yt.nextVideo();
+        else if(action==='previous')yt.previousVideo();
+        else yt.playVideoAt(targetPos);
+        yt.playVideo();
+      }
       armWatchdog(t);
     }else{
-      hideYTBackground();
+      hideYTBackground();ytSession=null;ytNavPending=null;
       if(ytReady&&yt)try{yt.pauseVideo()}catch(e){}
       const url=await resolveAudioUrl(t);
       if(audio.src!==url)audio.src=url;
@@ -918,6 +972,7 @@ async function tryAlternative(t,why){
   if(!YT_CONTEXT.embeddable||/configurazione|errore YouTube 153|context/i.test(String(why||''))){
     showYTContextGuide(t);return;
   }
+  ytSession=null;ytNavPending=null;
   knownBadYt.add(t.id);state.badYt=[...knownBadYt].slice(-200);save();
   if(altTried.size>=3){showYTFailure(t);return}
   setLoading(true); /* niente toast invasivo: spinner discreto nel pill */
@@ -929,14 +984,14 @@ async function tryAlternative(t,why){
       .filter(x=>!t.duration||!x.duration||Math.abs(x.duration-t.duration)<=Math.max(35,t.duration*.3));
     if(alts.length){
       altTried.add(alts[0].id);
-      await playTrack(alts[0],{alternative:true});
+      await playTrack(alts[0],{alternative:true,forceSingle:true});
       return;
     }
   }catch(e){}
   showYTFailure(t);
 }
 function showYTFailure(t){
-  clearTimeout(watchdog);hideYTBackground();
+  clearTimeout(watchdog);hideYTBackground();ytSession=null;ytNavPending=null;
   setLoading(false);setPlaying(false);wantPlay=false;
   toast(`Non riesco ad avviare “${t.title}” (${'player YouTube'}).`,
     'Apri su YouTube',()=>window.open('https://www.youtube.com/watch?v='+t.videoId,'_blank','noopener'),9000);
@@ -954,18 +1009,59 @@ function togglePlay(){
     else playTrack(c,{});
   }
 }
+/* Sincronizza UI/state quando YouTube avanza da solo dentro la playlist.
+   Durante pubblicità/transizione getVideoData può riferirsi ad altro: si accetta
+   il cambio solo se video_id combacia col brano atteso a quell'indice playlist. */
+function syncYTPlaylist(stateCode){
+  if(!ytReady||!ytSession||cur()?.source!=='youtube')return false;
+  let pos=-1,vid=null;
+  try{pos=yt.getPlaylistIndex()}catch(e){}
+  try{vid=yt.getVideoData()?.video_id||null}catch(e){}
+  if(pos<0||pos>=ytSession.indices.length)return false;
+  const qIdx=ytSession.indices[pos],track=state.queue[qIdx];
+  if(!track||track.source!=='youtube'||!vid||vid!==track.videoId)return false;
+  if(qIdx===state.idx){
+    if(ytNavPending&&ytNavPending.targetIdx===qIdx)ytNavPending=null;
+    return true;
+  }
+  if(ytNavPending&&Date.now()<ytNavPending.until&&qIdx!==ytNavPending.targetIdx)return false;
+  state.idx=qIdx;save();
+  const seq=++playSeq;
+  ytAttempt={seq,id:track.id,startedAt:Date.now(),genericRetries:0,nudges:0,played:stateCode===1};
+  altTried=new Set([track.id]);wantPlay=true;ytNavPending=null;
+  loadHint='Caricamento…';playing=stateCode===1;setLoading(stateCode!==1);
+  colourFromTrack(track);showCover(track);pushHistory(track);
+  renderPill();renderCarousel();updateMediaSession();
+  $('#tCur').textContent='0:00';$('#tDur').textContent=track.duration?fmt(track.duration):'--:--';
+  const prog=$('#prog');prog.value=0;prog.style.setProperty('--fill','0%');
+  deferIdle(()=>renderLists(),350);
+  if(stateCode!==1)armWatchdog(track);else clearTimeout(watchdog);
+  deferIdle(()=>{if(seq===playSeq)loadSuggestions(track)},900);
+  return true;
+}
 function step(dir){
   if(!state.queue.length)return;
+  const fromIdx=state.idx;let n;
   if(state.shuffle&&state.queue.length>1){
-    let n;do{n=Math.floor(Math.random()*state.queue.length)}while(n===state.idx);
-    state.idx=n;
+    do{n=Math.floor(Math.random()*state.queue.length)}while(n===state.idx);
   }else{
-    state.idx=(state.idx+dir+state.queue.length)%state.queue.length;
+    n=(state.idx+dir+state.queue.length)%state.queue.length;
   }
-  save();playTrack(state.queue[state.idx],{});
+  /* shuffle/repeat: niente navigazione playlist, ricarica sessione/video */
+  playTrack(state.queue[n],{navDir:dir,fromIdx,forceLoad:state.shuffle||state.repeat});
 }
 function onEnded(){
-  if(state.repeat){playTrack(cur(),{});return}
+  const c=cur();
+  if(c?.source==='youtube'&&ytSession&&!state.repeat&&!state.shuffle){
+    const pos=ytSession.indices.indexOf(state.idx);
+    if(pos>=0&&pos<ytSession.indices.length-1){
+      /* lascia avanzare la playlist YouTube; syncYTPlaylist aggiornerà la UI */
+      wantPlay=true;setLoading(true);
+      ytNavPending={seq:playSeq,targetIdx:ytSession.indices[pos+1],until:Date.now()+30000};
+      return;
+    }
+  }
+  if(state.repeat){playTrack(cur(),{forceSingle:true});return}
   if(state.idx<state.queue.length-1||state.shuffle)step(1);
   else if(suggestions.length)playTrack(suggestions[0],{});
   else setPlaying(false);
@@ -994,7 +1090,17 @@ function ensureYT(){
           onReady:()=>{ytReady=true;clearTimeout(to);yt.setVolume(state.vol);try{yt.setPlaybackQuality('small')}catch(e){}resolve()},
           onStateChange:e=>{
             ytState=e.data;
-            if(e.data===1){ytAttempt.played=true;$('#ytWrap').classList.add('on');try{yt.setPlaybackQuality('small')}catch(err){}setPlaying(true);clearTimeout(watchdog)}
+            if(e.data!==0)syncYTPlaylist(e.data);
+            if(e.data===1){
+              let vid=null;try{vid=yt.getVideoData()?.video_id||null}catch(err){}
+              if(ytNavPending&&vid&&cur()?.source==='youtube'&&vid!==cur().videoId){
+                setLoading(true); /* probabile pubblicità/transizione: brano non ancora partito */
+              }else{
+                ytAttempt.played=true;$('#ytWrap').classList.add('on');
+                try{yt.setPlaybackQuality('small')}catch(err){}
+                setPlaying(true);clearTimeout(watchdog);
+              }
+            }
             else if(e.data===2){if(!wantPlay||ytAttempt.played)setPlaying(false)}
             else if(e.data===3){setLoading(true)}
             else if(e.data===0){onEnded()}
@@ -1012,7 +1118,12 @@ function ensureYT(){
               ytAttempt.genericRetries++;setLoading(true);
               const seq=ytAttempt.seq;
               setTimeout(()=>{if(seq===playSeq&&wantPlay&&cur()?.id===c.id){
-                try{yt.loadVideoById({videoId:c.videoId,suggestedQuality:'small'});yt.playVideo();armWatchdog(c)}catch(err){}}},600);
+                try{
+                  const pos=ytSession?ytSession.indices.indexOf(state.idx):-1;
+                  if(pos>=0)yt.playVideoAt(pos);
+                  else yt.loadVideoById({videoId:c.videoId,suggestedQuality:'small'});
+                  yt.playVideo();armWatchdog(c);
+                }catch(err){}}},600);
             }
           }
         }});
@@ -1033,11 +1144,15 @@ audio.addEventListener('error',()=>{const c=cur();if(c&&c.source!=='youtube'&&wa
 /* progress */
 function currentTimes(){
   const c=cur();
-  if(c?.source==='youtube'&&ytReady&&yt?.getCurrentTime)
+  if(c?.source==='youtube'&&ytReady&&yt?.getCurrentTime){
+    let vid=null;try{vid=yt.getVideoData()?.video_id||null}catch(e){}
+    if(ytNavPending&&vid&&vid!==c.videoId)return[0,c.duration||0]; /* tempi spot, non del brano */
     return[yt.getCurrentTime()||0,yt.getDuration()||c.duration||0];
+  }
   return[audio.currentTime||0,(isFinite(audio.duration)?audio.duration:0)||c?.duration||0];
 }
 setInterval(()=>{
+  if(ytSession&&wantPlay&&(ytState===1||ytState===3))syncYTPlaylist(ytState);
   const[curT,dur]=currentTimes();
   $('#tCur').textContent=fmt(curT);$('#tDur').textContent=dur?fmt(dur):'--:--';
   const p=$('#prog');const pct=dur?Math.min(100,curT/dur*100):0;
