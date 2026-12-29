@@ -8,6 +8,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>oscarfy</title>
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
+<link rel="preconnect" href="https://i.ytimg.com">
+<link rel="preconnect" href="https://api.piped.private.coffee">
+<link rel="dns-prefetch" href="https://www.google.com">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23070b14'/%3E%3Ccircle cx='50' cy='50' r='30' fill='none' stroke='%2338f2c8' stroke-width='8'/%3E%3Cpath d='M42 35 L68 50 L42 65 Z' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -144,6 +149,8 @@ aside h2{margin:0;font-size:19px;font-weight:800;letter-spacing:.01em}
   padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.14);color:var(--muted);vertical-align:1px}
 .badge.ok{background:color-mix(in srgb,var(--accent) 30%,transparent);color:#dffef4}
 .badge.yt{background:rgba(255,190,60,.22);color:#ffe1a1}
+.badge.load{background:rgba(255,255,255,.16);color:#fff;animation:loadPulse 1.1s ease-in-out infinite}
+@keyframes loadPulse{50%{opacity:.55}}
 .empty{color:var(--muted);font-size:13px;line-height:1.5;padding:8px 2px}
 .skel{height:60px;border-radius:14px;background:linear-gradient(100deg,rgba(255,255,255,.06) 40%,rgba(255,255,255,.16) 50%,rgba(255,255,255,.06) 60%);
   background-size:200% 100%;animation:sk 1.3s infinite}
@@ -395,7 +402,7 @@ let state={queue:[],idx:0,favs:[],history:[],cache:{},vol:85,shuffle:false,repea
 try{const raw=localStorage.getItem(LS);if(raw)state={...state,...JSON.parse(raw)}}catch(e){}
 if(!Array.isArray(state.queue)||!state.queue.length){state.queue=SEED.slice();state.idx=1}
 state.idx=Math.min(Math.max(0,state.idx|0),state.queue.length-1);
-let suggestions=[],playing=false,loading=false,yt=null,ytReady=false,ytState=-1;
+let suggestions=[],playing=false,loading=false,yt=null,ytReady=false,ytState=-1,loadHint='';
 let wantPlay=false,altTried=new Set(),watchdog=null,audiusHost=null,deferredInstall=null;
 let playSeq=0,ytAttempt={seq:0,id:null,startedAt:0,genericRetries:0,nudges:0,played:false};
 const audio=$('#audio');
@@ -512,6 +519,8 @@ function bindRows(container,tracks,kind){
       playTrack(t,{fromKind:kind});
     });
     el.addEventListener('keydown',e=>{if(e.key==='Enter')playTrack(t,{fromKind:kind})});
+    /* preparazione al tocco: scalda player/connessioni, non avvia nulla */
+    el.addEventListener('pointerdown',()=>warmForTrack(t),{passive:true});
   });
 }
 let listsSig='',carouselSig='';
@@ -551,14 +560,17 @@ function renderCarousel(force=false){
       <span class="eq"><i></i><i></i><i></i></span>
       <span class="cap"><span>${esc(t.title)}</span><small>${esc(t.artist)}</small></span></button>`;
   }).join('');
-  $$('#carousel .card').forEach(el=>el.onclick=()=>playTrack(five[+el.dataset.i],{}));
+  $$('#carousel .card').forEach(el=>{
+    el.onclick=()=>playTrack(five[+el.dataset.i],{});
+    el.addEventListener('pointerdown',()=>warmForTrack(five[+el.dataset.i]),{passive:true});
+  });
 }
 function renderPill(){
   const c=cur();
   $('#pillThumb').src=c?.thumb||'';$('#pillThumb').style.visibility=c?.thumb?'visible':'hidden';
   $('#pillTitle').textContent=c?c.title:'oscarfy';
   $('#pillArtist').textContent=c?c.artist:'Cerca un brano o tocca un suggerito';
-  $('#pillBadge').innerHTML=c?badge(c):'';
+  $('#pillBadge').innerHTML=c?(loading?`<span class="badge load">${esc(loadHint||'Caricamento…')}</span>`:badge(c)):'';
   $('#playBtn').innerHTML=loading?'<span class="spin"></span>':(playing?ICON.pause:ICON.play);
   $('#favBtn').style.color=c&&state.favs.includes(c.id)?'#ff5d7a':'';
   $('#shuffleBtn').classList.toggle('on',state.shuffle);
@@ -608,17 +620,17 @@ async function searchProvider(q){
   const attempts=[];
   const pipedOrder=[goodPiped,...PIPED.filter(b=>b!==goodPiped)];
   for(const b of pipedOrder)attempts.push(async()=>{
-    const j=await fetchJSON(`${b}/search?q=${encodeURIComponent(q)}&filter=videos`,7000);
+    const j=await fetchJSON(`${b}/search?q=${encodeURIComponent(q)}&filter=videos`,4500);
     const items=pipedItems(j);if(!items.length)throw new Error('vuoto');
     goodPiped=b;try{localStorage.setItem('oscarfy-piped',b)}catch(e){}return items;
   });
   for(const b of INVIDIOUS)attempts.push(async()=>{
-    const j=await fetchJSON(`${b}/api/v1/search?q=${encodeURIComponent(q)}&type=video`,7000);
+    const j=await fetchJSON(`${b}/api/v1/search?q=${encodeURIComponent(q)}&type=video`,4500);
     const items=invItems(j);if(!items.length)throw new Error('vuoto');return items;
   });
   /* race a gruppi: prima risposta valida vince, le altre non bloccano */
-  for(let i=0;i<attempts.length;i+=4){
-    const group=attempts.slice(i,i+4).map(fn=>fn());
+  for(let i=0;i<attempts.length;i+=6){
+    const group=attempts.slice(i,i+6).map(fn=>fn());
     try{return await Promise.any(group)}catch(e){/* tutto il gruppo fallito: prossimo */}
   }
   throw new Error('provider irraggiungibili');
@@ -669,13 +681,19 @@ function ytErrorAction(code){return code===153?'context':YT_DEFINITIVE_ERRORS.ha
 async function searchYouTube(raw,{max=14}={}){
   const key='search:'+norm(raw);const hit=state.cache[key];
   if(hit&&Date.now()-hit.at<30*60e3&&hit.items?.length)return hit.items;
+  /* varianti in parallelo: vince la prima risposta utile, niente attese in serie */
+  const variants=queryVariants(raw).slice(0,3);
   let all=[],lastErr=null;
-  for(const q of queryVariants(raw)){
-    try{const items=await searchProvider(q);all.push(...items);
-      if(rankTracks(all,raw).length>=8&&all.length>=14)break;
-    }catch(e){lastErr=e}
-    if(all.length>=20)break;
-  }
+  await new Promise(done=>{
+    let pending=variants.length,finished=false;
+    const finish=()=>{if(!finished){finished=true;done()}};
+    variants.forEach(q=>searchProvider(q).then(items=>{
+      all.push(...items);
+      /* prima risposta utile + 700ms di grazia per le varianti parallele (ranking migliore) */
+      if(rankTracks(all,raw).length>=6)setTimeout(finish,700);
+    }).catch(e=>{lastErr=e}).finally(()=>{if(--pending===0)finish()}));
+    setTimeout(finish,5000); /* tetto: usa ciò che è arrivato */
+  });
   const ranked=rankTracks(all,raw).slice(0,max);
   if(!ranked.length)throw lastErr||new Error('nessun risultato');
   state.cache[key]={at:Date.now(),items:ranked};save();
@@ -785,7 +803,15 @@ async function relatedTracks(videoId){
 <script>
 'use strict';
 /* ---------- riproduzione ---------- */
-function setPlaying(v){playing=v;if(v)loading=false;renderPill();renderCarousel();updateMediaSession()}
+function deferIdle(fn,ms=600){
+  if('requestIdleCallback' in window)requestIdleCallback(()=>setTimeout(fn,0),{timeout:ms+800});
+  else setTimeout(fn,ms);
+}
+function warmForTrack(t){
+  if(t?.source==='youtube'&&YT_CONTEXT.embeddable)ensureYT().catch(()=>{});
+  if(t?.thumb){const i=new Image();i.src=t.thumb}
+}
+function setPlaying(v){playing=v;if(v){loading=false;loadHint=''}renderPill();renderCarousel();updateMediaSession()}
 function setLoading(v){loading=v;renderPill()}
 function pushHistory(t){
   state.history=state.history.filter(h=>h.id!==t.id);
@@ -820,8 +846,14 @@ async function playTrack(t,{fromKind='',alternative=false}={}){
   ytAttempt={seq,id:t.id,startedAt:Date.now(),genericRetries:0,nudges:0,played:false};
   if(!alternative)altTried=new Set([t.id]);
   const i=addToQueue(t,true);state.idx=i;save();
-  wantPlay=true;setLoading(true);setPlaying(false);
-  colourFromTrack(t);showCover(t);pushHistory(t);renderAll();
+  wantPlay=true;loadHint=t.source==='youtube'?'Caricamento…':'';
+  playing=false;setLoading(true);
+  /* UI istantanea prima di qualunque attesa: titolo/cover/spinner subito */
+  colourFromTrack(t);showCover(t);pushHistory(t);
+  renderPill();renderCarousel();updateMediaSession();
+  $('#tCur').textContent='0:00';$('#tDur').textContent=t.duration?fmt(t.duration):'--:--';
+  const prog=$('#prog');prog.value=0;prog.style.setProperty('--fill','0%');
+  deferIdle(()=>renderLists(),350);
   clearTimeout(watchdog);
   try{
     if(t.source==='youtube'){
@@ -830,7 +862,7 @@ async function playTrack(t,{fromKind='',alternative=false}={}){
       if(!YT_CONTEXT.embeddable){showYTContextGuide(t);loadSuggestions(t);return}
       await ensureYT();
       if(seq!==playSeq)return;
-      yt.loadVideoById(t.videoId);yt.playVideo();
+      yt.loadVideoById({videoId:t.videoId,suggestedQuality:'small'});yt.playVideo();
       armWatchdog(t);
     }else{
       hideYTBackground();
@@ -842,7 +874,8 @@ async function playTrack(t,{fromKind='',alternative=false}={}){
       setPlaying(true);
     }
   }catch(e){if(seq===playSeq)await handlePlayError(t,e)}
-  loadSuggestions(t);
+  /* suggerimenti in background: mai sul percorso critico del cambio brano */
+  if(seq===playSeq)deferIdle(()=>{if(seq===playSeq)loadSuggestions(t)},900);
 }
 function armWatchdog(t){
   clearTimeout(watchdog);
@@ -853,14 +886,17 @@ function armWatchdog(t){
     if(ytState===1||pos>0.25){ytAttempt.played=true;setLoading(false);return}
     const elapsed=Date.now()-ytAttempt.startedAt;
     /* buffering/lentezza non è una versione non riproducibile: aspetta e sollecita lo stesso video */
-    if(ytState===3&&elapsed<60000){watchdog=setTimeout(check,4000);return}
+    if(elapsed>6000&&loading&&loadHint!=='Avvio YouTube… può esserci pubblicità'){
+      loadHint='Avvio YouTube… può esserci pubblicità';renderPill();
+    }
+    if(ytState===3&&elapsed<60000){watchdog=setTimeout(check,2000);return}
     if(elapsed<30000){
-      if(elapsed>7000&&ytAttempt.nudges<3){ytAttempt.nudges++;try{yt.playVideo()}catch(e){}}
-      watchdog=setTimeout(check,4000);return;
+      if(elapsed>2500&&ytAttempt.nudges<4){ytAttempt.nudges++;try{yt.playVideo()}catch(e){}}
+      watchdog=setTimeout(check,1500);return;
     }
     showYTSlow(t);
   };
-  watchdog=setTimeout(check,8000);
+  watchdog=setTimeout(check,2500);
 }
 function showYTSlow(t){
   setLoading(false);
@@ -955,10 +991,10 @@ function ensureYT(){
       $('#ytPlayer').replaceWith(iframe);
       yt=new YT.Player(iframe,{
         events:{
-          onReady:()=>{ytReady=true;clearTimeout(to);yt.setVolume(state.vol);resolve()},
+          onReady:()=>{ytReady=true;clearTimeout(to);yt.setVolume(state.vol);try{yt.setPlaybackQuality('small')}catch(e){}resolve()},
           onStateChange:e=>{
             ytState=e.data;
-            if(e.data===1){ytAttempt.played=true;$('#ytWrap').classList.add('on');setPlaying(true);clearTimeout(watchdog)}
+            if(e.data===1){ytAttempt.played=true;$('#ytWrap').classList.add('on');try{yt.setPlaybackQuality('small')}catch(err){}setPlaying(true);clearTimeout(watchdog)}
             else if(e.data===2){if(!wantPlay||ytAttempt.played)setPlaying(false)}
             else if(e.data===3){setLoading(true)}
             else if(e.data===0){onEnded()}
@@ -976,7 +1012,7 @@ function ensureYT(){
               ytAttempt.genericRetries++;setLoading(true);
               const seq=ytAttempt.seq;
               setTimeout(()=>{if(seq===playSeq&&wantPlay&&cur()?.id===c.id){
-                try{yt.loadVideoById(c.videoId);yt.playVideo();armWatchdog(c)}catch(err){}}},1800);
+                try{yt.loadVideoById({videoId:c.videoId,suggestedQuality:'small'});yt.playVideo();armWatchdog(c)}catch(err){}}},600);
             }
           }
         }});
@@ -1048,6 +1084,8 @@ function seekBy(d){const[t]=currentTimes();seekTo(Math.max(0,t+d))}
 $('#playBtn').onclick=togglePlay;
 $('#nextBtn').onclick=()=>step(1);
 $('#prevBtn').onclick=()=>step(-1);
+[$('#nextBtn'),$('#prevBtn')].forEach(b=>b.addEventListener('pointerdown',
+  ()=>{if(YT_CONTEXT.embeddable)ensureYT().catch(()=>{})},{passive:true}));
 $('#favBtn').onclick=()=>{if(cur())toggleFav(cur())};
 $('#shuffleBtn').onclick=()=>{state.shuffle=!state.shuffle;save();renderPill()};
 $('#repeatBtn').onclick=()=>{state.repeat=!state.repeat;save();renderPill()};
@@ -1118,32 +1156,36 @@ let searchSeq=0;
 async function doSearch(){
   const q=input.value.trim();if(!q)return;
   const seq=++searchSeq;
+  if(YT_CONTEXT.embeddable)ensureYT().catch(()=>{});
   $('#searchStatus').textContent=`Cerco “${q}”…`;
   $('#results').innerHTML='<div class="skel"></div>'.repeat(4);
-  const[ytRes,audRes,arcRes]=await Promise.allSettled([searchYouTube(q),searchAudius(q),searchArchive(q)]);
-  if(seq!==searchSeq)return;
-  let html='';const groups=[];
-  if(ytRes.status==='fulfilled'&&ytRes.value.length){groups.push(ytRes.value);
-    html+='<h4>YouTube · player ufficiale, online</h4>'+ytRes.value.map((t,i)=>rowHTML(t,i,'g0')).join('')}
-  if(audRes.status==='fulfilled'&&audRes.value.length){groups.push(audRes.value);
-    html+='<h4>Audius · schermo spento OK</h4>'+audRes.value.map((t,i)=>rowHTML(t,i,'g'+(groups.length-1))).join('')}
-  if(arcRes.status==='fulfilled'&&arcRes.value.length){groups.push(arcRes.value);
-    html+='<h4>Internet Archive · scaricabile</h4>'+arcRes.value.map((t,i)=>rowHTML(t,i,'g'+(groups.length-1))).join('')}
-  if(!html){
-    $('#results').innerHTML=`<div class="empty">Servizi di ricerca non raggiungibili in questo momento per “${esc(q)}”.
-      Non è detto che il brano non esista: riprova tra poco.</div>`;
-    $('#searchStatus').textContent='Ricerca non riuscita: provider gratuiti irraggiungibili.';
-    return;
-  }
-  $('#results').innerHTML=html;
-  $('#searchStatus').textContent=`Risultati per “${q}” — tocca un brano per farlo partire.`;
-  groups.forEach((g,gi)=>bindRows($('#results'),g,'g'+gi));
-  /* i risultati alimentano anche i suggeriti */
-  if(ytRes.status==='fulfilled'&&ytRes.value.length&&!playing){
-    suggestions=ytRes.value.filter(t=>t.id!==cur()?.id).slice(0,8);
-    $('#suggestWhy').textContent='Dalla tua ricerca “'+q+'”';
-    renderLists();renderCarousel();
-  }
+  const groups=[];let shown=false;
+  const appendGroup=(items,title)=>{
+    if(seq!==searchSeq||!items?.length)return;
+    const gi=groups.length;groups.push(items);
+    if(!shown){$('#results').innerHTML='';shown=true}
+    $('#results').insertAdjacentHTML('beforeend',
+      `<h4>${title}</h4>`+items.map((t,i)=>rowHTML(t,i,'g'+gi)).join(''));
+    bindRows($('#results'),items,'g'+gi);
+    $('#searchStatus').textContent=`Risultati per “${q}” — tocca un brano per farlo partire.`;
+  };
+  /* YouTube appena pronto, senza aspettare Audius/Archive */
+  const ytP=searchYouTube(q).then(items=>{
+    appendGroup(items,'YouTube · player ufficiale, online');
+    if(items.length&&!playing&&seq===searchSeq){
+      suggestions=items.filter(t=>t.id!==cur()?.id).slice(0,8);
+      $('#suggestWhy').textContent='Dalla tua ricerca “'+q+'”';
+      deferIdle(()=>{renderLists();renderCarousel()},400);
+    }
+    return items;
+  }).catch(()=>null);
+  const audP=searchAudius(q).then(items=>appendGroup(items,'Audius · schermo spento OK')).catch(()=>{});
+  const arcP=searchArchive(q).then(items=>appendGroup(items,'Internet Archive · scaricabile')).catch(()=>{});
+  await Promise.allSettled([ytP,audP,arcP]);
+  if(seq!==searchSeq||shown)return;
+  $('#results').innerHTML=`<div class="empty">Servizi di ricerca non raggiungibili in questo momento per “${esc(q)}”.
+    Non è detto che il brano non esista: riprova tra poco.</div>`;
+  $('#searchStatus').textContent='Ricerca non riuscita: provider gratuiti irraggiungibili.';
 }
 $('#searchBtn').onclick=doSearch;
 input.addEventListener('keydown',e=>{if(e.key==='Enter')doSearch()});
@@ -1194,7 +1236,8 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredIns
 audio.volume=state.vol/100;
 if(cur()){colourFromTrack(cur());showCover(cur())}
 renderAll();
-loadSuggestions(cur());
+if(YT_CONTEXT.embeddable)deferIdle(()=>ensureYT().catch(()=>{}),700);
+deferIdle(()=>loadSuggestions(cur()),500);
 if(!YT_CONTEXT.embeddable){
   setTimeout(()=>toast('Anteprima/file locale: YouTube può essere bloccato qui. Per riprodurlo apri oscarfy da https o localhost (python -m http.server 8765). Tocca ⛶ per lo schermo intero.',null,null,9000),800);
 }
